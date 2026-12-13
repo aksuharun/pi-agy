@@ -21,10 +21,11 @@ const env = { PATH: `${cwd}:${process.env.PATH}`, PI_CODING_AGENT_DIR: join(cwd,
 
 // Use Pi's real loader and session events. Only the terminal sink and external
 // agy process are replaced. Never load the developer's settings or credentials.
-async function startSession(t: TestContext, uiContext?: ExtensionUIContext) {
+async function startSession(t: TestContext, uiContext?: Partial<ExtensionUIContext>) {
   const original = process.env;
   process.env = { ...original, ...env };
   delete process.env.PI_OFFLINE;
+  delete process.env.PI_AGY_MODE;
   t.after(() => { process.env = original; });
 
   const agentDir = env.PI_CODING_AGENT_DIR;
@@ -44,7 +45,7 @@ async function startSession(t: TestContext, uiContext?: ExtensionUIContext) {
   const model = session.modelRuntime.getModel("agy", "gemini-test");
   assert.ok(model, "Pi did not load the agy provider");
   await session.setModel(model);
-  await session.bindExtensions({ mode: uiContext ? "tui" : "rpc", uiContext });
+  await session.bindExtensions({ mode: uiContext ? "tui" : "rpc", uiContext: uiContext as ExtensionUIContext | undefined });
   return session;
 }
 
@@ -118,6 +119,36 @@ test("Pi scoped cycling, warm follow-ups, interleaved turns and restart", async 
   assert.equal(restart.content, "after restart");
 });
 
+test("TUI approves only once, denies dismissal and resumes ACP across thinking changes", { timeout: 10000 }, async t => {
+  const dialogs: string[] = [];
+  const session = await startSession(t, {
+    setStatus() {},
+    async select(title, choices) {
+      dialogs.push(title);
+      assert.deepEqual(choices, ["Deny", "Allow once"]);
+      return dialogs.length === 1 ? "Allow once" : undefined;
+    },
+  });
+  session.setThinkingLevel("medium");
+  await session.prompt("run");
+  await session.prompt("again");
+  session.setThinkingLevel("high");
+  await session.prompt("retry");
+  assert.equal(dialogs.length, 3);
+  for (const title of dialogs) assert.match(title, /node index\.js/);
+  const replies = session.messages.filter(m => m.role === "assistant");
+  assert.deepEqual(replies.map(m => m.content), ["Command ran", "Tool request denied.", "Tool request denied."]
+    .map(text => [{ type: "text", text }]));
+  assert.equal(replies[0].usage.cacheRead, 15);
+  assert.equal(replies[0].usage.totalTokens, 25);
+  const rows = readFileSync(join(cwd, "requests.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(rows[0].pid, rows[1].pid);
+  assert.notEqual(rows[1].pid, rows[2].pid);
+  assert.equal(rows[2].content, "retry");
+  assert.equal(rows[2].model, "gemini-test-high");
+  assert.equal(rows[2].mode, "accept-edits");
+});
+
 test("Pi shows approval denials instead of ending with a blank reply", async () => {
   const [denied, next] = await runPi([
     { type: "prompt", message: "denied" },
@@ -149,7 +180,7 @@ test("loading pi-agy publishes CLI quota to Pi's footer", async t => {
   let label: string | undefined;
   await startSession(t, {
     setStatus(key, text) { if (key === "agy-usage") label = text; },
-  } as ExtensionUIContext);
+  });
   await t.waitFor(() => assert.equal(label, "Gemini usage: 5h 42% | 7d 73%"), { timeout: 3000 });
 });
 

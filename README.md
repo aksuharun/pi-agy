@@ -12,7 +12,7 @@ Select Antigravity CLI models in Pi with `/model` or **Ctrl+P**. The provider se
 
 ## Installation
 
-Tested with Pi 1.10.0 and Antigravity CLI 1.5.30. Use an `agy` version with `--input-format stream-json`, `--output-format stream-json`, and `-r`.
+Tested with Pi 1.10.0 and Antigravity CLI 1.5.30. Use an `agy` version with `agy acp` (including session resume), `--input-format stream-json`, `--output-format stream-json`, and `-r`.
 
 ```sh
 agy login  # only if not already signed in
@@ -54,7 +54,9 @@ The standard Pi footer displays the `agy-usage` status. Custom footers can read 
 
 This is a **text bridge to the Antigravity agent**, not a raw Gemini API. Antigravity runs its own tools in Pi's working directory. Pi's tool restrictions, approval hooks, and `--no-tools` do not control those tools. Use trusted projects only.
 
-By default, the extension runs `agy --mode accept-edits` so Antigravity can edit ordinary files inside the workspace without confirmation. Headless `agy` still denies operations that require approval, such as edits outside the workspace or shell commands that need review. To approve one of those operations interactively, run `agy` directly in the project. Background requests such as compaction use plan mode. To use plan mode for chats too, start Pi with:
+In Pi's interactive terminal, the extension uses `agy acp`. When Antigravity asks for permission, Pi shows the tool arguments. Select **Allow once** to approve that request only. **Deny** (the default) or Esc rejects it. The extension never saves approvals. Antigravity's own rules still apply: the default `accept-edits` mode can change ordinary workspace files without prompting.
+
+Print and RPC sessions use the headless streaming CLI, which denies requests that require interactive approval. Background requests such as compaction use plan mode. To use plan mode for chats too, start Pi with:
 
 ```sh
 PI_AGY_MODE=plan pi
@@ -67,7 +69,7 @@ Plan mode is not a filesystem sandbox. The extension never passes `--dangerously
 - On first use, the provider sends applicable Pi instructions, current user/assistant text history, and the new prompt to `agy`. It omits historical tool results and private thinking blocks.
 - Ordinary follow-ups send only the new prompt. Switching back to a model sends the intervening text, not the whole transcript.
 - Changing the thinking level starts a worker with the matching CLI variant and resumes the same conversation. It does not replay the transcript.
-- After five idle minutes the worker closes. The next turn uses `agy -r` with the exact conversation ID stored in the Pi assistant message. It never uses the account-wide `agy -c`.
+- After five idle minutes the worker closes. The next turn uses ACP `session/resume` in the TUI or `agy -r` in headless mode with the exact conversation ID stored in the Pi assistant message. It never uses the account-wide `agy -c`.
 - Forks, rewinds past later turns, context edits, or compaction that removes the checkpoint can require a new conversation. `/agy-reset` starts fresh on the next turn with the current Pi text history; `/new` starts without that history.
 - Cache hits depend on the service. The extension does not send background prompts to keep a cache warm.
 

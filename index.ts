@@ -110,7 +110,13 @@ export default async function agy(pi: ExtensionAPI) {
       const level = clampThinkingLevel(model, reasoning ?? (model.thinkingLevelMap?.off ? "off" : "medium"));
       const cliId = model.thinkingLevelMap?.[level] ?? model.id;
       if (model.reasoning) output.providerThinkingLevel = level;
+      const ui = scope && session?.mode === "tui" && session.hasUI ? session.ui : undefined;
       const request: Request = {
+        approve: ui ? async (details, signal) => {
+          const choice = await ui.select(`Antigravity: allow this request once?\n${details}`,
+            ["Deny", "Allow once"], { signal, blockedKind: "permission" });
+          return choice === "Allow once";
+        } : undefined,
         model: cliId, conversationId: previous?.id,
         mode: scope && (process.env.PI_AGY_MODE ?? "accept-edits") === "accept-edits" ? "accept-edits" : "plan",
       };

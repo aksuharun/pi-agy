@@ -24,6 +24,55 @@ if (args[0] === 'usage') {
   process.exit(0);
 }
 
+if (args[0] === 'acp') {
+  assert.deepEqual(args, ['acp']);
+  const sessionId = 'test-acp';
+  const send = packet => console.log(JSON.stringify({ jsonrpc: '2.0', ...packet }));
+  let pending, mode, model;
+  readline.createInterface({ input: process.stdin }).on('line', line => {
+    const { id, method, params, result } = JSON.parse(line);
+    if (method === 'initialize') return send({ id, result: { protocolVersion: 1 } });
+    if (method === 'session/new') {
+      assert.ok(!fs.existsSync('requests.jsonl'), 'expected session/resume');
+      return send({ id, result: { sessionId } });
+    }
+    if (method) assert.equal(params.sessionId, sessionId);
+    if (method === 'session/resume') return send({ id, result: {} });
+    if (method === 'session/set_model') {
+      model = params.modelId;
+      return send({ id, result: {} });
+    }
+    if (method === 'session/set_mode') {
+      mode = params.modeId;
+      return send({ id, result: {} });
+    }
+    if (method === 'session/prompt') {
+      pending = id;
+      fs.appendFileSync('requests.jsonl', JSON.stringify({ model, mode, pid: process.pid, content: params.prompt[0].text }) + '\n');
+      return send({ method: 'session/request_permission', id: 'ask', params: {
+        sessionId, toolCall: { title: 'Run tests', rawInput: { CommandLine: 'node index.js' } },
+        options: [
+          { kind: 'allow_always', optionId: 'persist' },
+          { kind: 'allow_once', optionId: 'yes' },
+          { kind: 'reject_once', optionId: 'no' },
+        ],
+      } });
+    }
+    assert.equal(id, 'ask');
+    assert.equal(result.outcome.outcome, 'selected');
+    assert.ok(['yes', 'no'].includes(result.outcome.optionId));
+    if (result.outcome.optionId === 'yes') {
+      send({ method: 'session/update', params: { sessionId, update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Command ran' },
+      } } });
+    }
+    send({ id: pending, result: { stopReason: 'end_turn', usage: {
+      inputTokens: 8, outputTokens: 2, cachedReadTokens: 15, thoughtTokens: 1,
+    } } });
+  });
+  return;
+}
+
 // Reject unsupported options instead of accepting any invocation and returning success.
 const { values } = parseArgs({ args, options: {
   model: { type: 'string' }, mode: { type: 'string' },
