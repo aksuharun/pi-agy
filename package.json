@@ -1,0 +1,37 @@
+{
+  "name": "pi-agy",
+  "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aksuharun/pi-agy.git"
+  },
+  "description": "Antigravity CLI models in Pi's model picker, with resumable conversations.",
+  "type": "module",
+  "keywords": [
+    "pi-package"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "files": [
+    "index.ts",
+    "src"
+  ],
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  }
+}
