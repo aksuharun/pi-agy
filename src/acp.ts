@@ -17,11 +17,23 @@ interface Reply {
   };
 }
 
+interface Update {
+  sessionUpdate: string;
+  content?: { type: string; text?: string };
+  used?: number;
+  size?: number;
+  toolCallId?: string;
+  title?: string;
+  kind?: string;
+  status?: string;
+  rawInput?: Record<string, unknown>;
+  locations?: { path: string }[];
+  entries?: { status: string; content: string }[];
+}
+
 type Packet = { id?: number | string; result?: Reply; error?: { message: string } } & (
   | { method: "session/request_permission"; params: Permission }
-  | { method: "session/update"; params: { sessionId: string; update: {
-    sessionUpdate: string; content?: { type: string; text?: string };
-  } } }
+  | { method: "session/update"; params: { sessionId: string; update: Update } }
   | { method?: undefined }
 );
 
@@ -61,6 +73,35 @@ export class Acp {
     return { outcome: choice ? { outcome: "selected", optionId: choice.optionId } : { outcome: "cancelled" } };
   }
 
+  private readonly tools = new Map<string, string>();
+
+  private update(update: Update): AgyEvent | undefined {
+    const { sessionUpdate, content, used, size, toolCallId, rawInput } = update;
+    if (sessionUpdate === "usage_update" && typeof used === "number" && Number.isSafeInteger(used) && used >= 0) {
+      return { event: sessionUpdate, context: { used, size } };
+    }
+    if ((sessionUpdate === "agent_message_chunk" || sessionUpdate === "agent_thought_chunk") &&
+        content?.type === "text" && content.text) {
+      return { event: "step_update", step_update: {
+        step_type: sessionUpdate === "agent_message_chunk" ? "agent_response" : "thinking",
+        state: "ACTIVE", text_delta: content.text,
+      } };
+    }
+    if (sessionUpdate === "plan") {
+      const active = update.entries?.find(entry => entry.status === "in_progress") ??
+        update.entries?.find(entry => entry.status === "pending");
+      return { event: sessionUpdate, progress: active ? "Plan: " + active.content : "Plan complete" };
+    }
+    if (sessionUpdate !== "tool_call" && sessionUpdate !== "tool_call_update") return;
+    const detail = rawInput?.CommandLine ?? rawInput?.command ?? rawInput?.AbsolutePath ??
+      rawInput?.TargetFile ?? rawInput?.path ?? update.locations?.[0]?.path;
+    const previous = toolCallId && this.tools.get(toolCallId);
+    const title = update.title || previous || update.kind || "Tool";
+    const label = typeof detail === "string" && !title.includes(detail) ? title + ": " + detail : title;
+    if (toolCallId) this.tools.set(toolCallId, label);
+    return { event: sessionUpdate, progress: (update.status ?? "running") + " · " + label };
+  }
+
   private async call(method: string, params: object, emit?: (event: AgyEvent) => Promise<void>): Promise<Reply> {
     const id = ++this.sequence;
     this.send({ jsonrpc: "2.0", id, method, params });
@@ -78,12 +119,8 @@ export class Acp {
           : { error: { code: -32601, message: "Unsupported ACP request" } };
         this.send({ jsonrpc: "2.0", id: packet.id, ...response });
       } else if (emit && packet.method === "session/update" && packet.params.sessionId === this.sessionId) {
-        const { sessionUpdate, content } = packet.params.update;
-        if (sessionUpdate === "agent_message_chunk" && content?.type === "text" && content.text) {
-          await emit({ event: "step_update", step_update: {
-            step_type: "agent_response", state: "ACTIVE", text_delta: content.text,
-          } });
-        }
+        const event = this.update(packet.params.update);
+        if (event) await emit(event);
       }
     }
   }
@@ -102,6 +139,7 @@ export class Acp {
       await this.call("session/set_mode", { sessionId: this.sessionId, modeId: this.request.mode });
     }
     this.denied = false;
+    this.tools.clear();
     const sessionId = this.sessionId;
     await emit({ event: "init", conversation_id: sessionId });
     const { stopReason, usage } = await this.call("session/prompt", {
@@ -109,7 +147,7 @@ export class Acp {
     }, emit);
     if (stopReason !== "end_turn") throw new Error(`Antigravity stopped: ${stopReason ?? "unknown"}`);
     if (usage) await emit({ event: "step_update", step_update: {
-      step_type: "agent_response", state: "DONE", usage: {
+      step_type: "turn_usage", state: "DONE", usage: {
         input_tokens: usage.inputTokens, output_tokens: usage.outputTokens, thinking_tokens: usage.thoughtTokens,
         cache_read_tokens: usage.cachedReadTokens, cache_write_tokens: usage.cachedWriteTokens,
       },

@@ -83,6 +83,8 @@ interface Tokens {
 export interface AgyEvent {
   event: string;
   conversation_id?: string;
+  context?: { used: number; size?: number };
+  progress?: string;
   step_update?: {
     step_type: string;
     state: string;

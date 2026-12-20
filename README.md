@@ -66,7 +66,9 @@ Print and RPC sessions use the headless streaming CLI, which denies requests tha
 PI_AGY_MODE=plan pi
 ```
 
-Plan mode is not a filesystem sandbox. The extension never passes `--dangerously-skip-permissions`. Since `agy models` does not publish limits or prices, Pi uses budget estimates of 200K context and 32K output, with zero monetary cost. Your Antigravity quota still applies.
+Plan mode is not a filesystem sandbox. The extension never passes `--dangerously-skip-permissions`. Pi streams assistant text and thinking when available. In the TUI, the working line shows plan steps and tool activity reported by ACP.
+
+Pi uses ACP's reported context usage and window when available. Otherwise the TUI estimates context from public conversation text (excluding Antigravity's internal tool history), and headless mode uses the last model step when available. The input, output and cache counters still cover the whole turn, so their sum can exceed the context size. Since `agy models` does not publish limits or prices, the initial budgets are 200K context and 32K output, with zero monetary cost. Your Antigravity quota still applies.
 
 ### Conversation reuse
 

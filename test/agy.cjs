@@ -48,6 +48,18 @@ if (args[0] === 'acp') {
     }
     if (method === 'session/prompt') {
       pending = id;
+      const update = update => send({ method: 'session/update', params: { sessionId, update } });
+      if (params.prompt[0].text.endsWith('progress')) {
+        update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Checking' } });
+        update({ sessionUpdate: 'plan', entries: [{ status: 'in_progress', content: 'Run tests' }] });
+        update({ sessionUpdate: 'tool_call', title: 'Shell', toolCallId: 'a', rawInput: { CommandLine: 'node index.js' } });
+        update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'completed' });
+        update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done' } });
+        return send({ id, result: { stopReason: 'end_turn', usage: {
+          inputTokens: 73574, outputTokens: 4603, cachedReadTokens: 552295,
+        } } });
+      }
+      update({ sessionUpdate: 'usage_update', used: 12345, size: 300000 });
       fs.appendFileSync('requests.jsonl', JSON.stringify({ model, mode, pid: process.pid, content: params.prompt[0].text }) + '\n');
       return send({ method: 'session/request_permission', id: 'ask', params: {
         sessionId, toolCall: { title: 'Run tests', rawInput: { CommandLine: 'node index.js' } },
@@ -110,6 +122,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   if (content.endsWith('error')) {
     return send({ event: 'result', result: { status: 'ERROR', error: 'Please run agy login' } });
   }
+  if (content.endsWith('multi-step')) send({ event: 'step_update', step_update: {
+    step_type: 'agent_response', state: 'DONE', usage: { input_tokens: 100, output_tokens: 5, cache_read_tokens: 550000 },
+  } });
   const step = { step_type: 'agent_response', state: 'ACTIVE', text_delta: '🍐' };
   const data = Buffer.from(JSON.stringify({ event: 'step_update', step_update: step }) + '\n');
   const split = data.indexOf('🍐') + 1;

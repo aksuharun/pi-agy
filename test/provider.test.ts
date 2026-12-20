@@ -141,13 +141,43 @@ test("TUI approves only once, denies dismissal and resumes ACP across thinking c
   assert.deepEqual(replies.map(m => m.content), ["Command ran", "Tool request denied.", "Tool request denied."]
     .map(text => [{ type: "text", text }]));
   assert.equal(replies[0].usage.cacheRead, 15);
-  assert.equal(replies[0].usage.totalTokens, 25);
+  assert.equal(replies[0].usage.totalTokens, 12345);
+  assert.equal(session.getContextUsage()?.contextWindow, 300000);
   const rows = readFileSync(join(cwd, "requests.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
   assert.equal(rows[0].pid, rows[1].pid);
   assert.notEqual(rows[1].pid, rows[2].pid);
   assert.equal(rows[2].content, "retry");
   assert.equal(rows[2].model, "gemini-test-high");
   assert.equal(rows[2].mode, "accept-edits");
+});
+
+test("ACP streams progress and estimates missing context without aggregate cache reads", async t => {
+  const progress: (string | undefined)[] = [];
+  const session = await startSession(t, {
+    setStatus() {},
+    setWorkingMessage(message) { progress.push(message); },
+  });
+  const events: string[] = [];
+  session.subscribe(event => {
+    if (event.type === "message_update") events.push(event.assistantMessageEvent.type);
+  });
+  await session.prompt("progress");
+  const message = session.messages.at(-1);
+  assert.ok(message?.role === "assistant");
+  assert.equal(message.stopReason, "stop", message.errorMessage);
+  assert.deepEqual(message.content, [{ type: "thinking", thinking: "Checking" }, { type: "text", text: "Done" }]);
+  assert.ok(events.includes("thinking_delta"));
+  assert.ok(progress.includes("Plan: Run tests"));
+  assert.ok(progress.includes("completed · Shell: node index.js"));
+  assert.equal(progress.at(-1), undefined);
+  assert.equal(message.usage.cacheRead, 552295);
+  assert.ok(message.usage.totalTokens > 0 && message.usage.totalTokens < 10000);
+});
+
+test("headless context uses only the last call while accounting for all calls", async () => {
+  const [reply] = await runPi([{ type: "prompt", message: "multi-step" }], "plan", "steps.jsonl");
+  assert.equal(reply.usage.cacheRead, 550030);
+  assert.equal(reply.usage.totalTokens, 45);
 });
 
 test("TUI toggles automatic approvals on a warm conversation", async t => {

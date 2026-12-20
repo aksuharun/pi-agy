@@ -67,15 +67,42 @@ export default async function agy(pi: ExtensionAPI) {
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       },
     };
-    const block = { type: "text" as const, text: "" };
     let started = false;
-    function append(delta: string) {
-      if (!output.content.length) {
-        output.content.push(block);
-        events.push({ type: "text_start", contentIndex: 0, partial: output });
+    let block: { type: "text"; text: string } | { type: "thinking"; thinking: string } | undefined;
+    let hasText = false;
+    let responseLength = 0;
+    let contextUsed: number | undefined;
+    let working: ExtensionContext["ui"]["setWorkingMessage"] | undefined;
+
+    function finishBlock() {
+      if (!block) return;
+      const contentIndex = output.content.length - 1;
+      if (block.type === "text") {
+        events.push({ type: "text_end", contentIndex, content: block.text, partial: output });
+      } else {
+        events.push({ type: "thinking_end", contentIndex, content: block.thinking, partial: output });
       }
-      block.text += delta;
-      events.push({ type: "text_delta", contentIndex: 0, delta, partial: output });
+      block = undefined;
+    }
+
+    function append(delta: string, type: "text" | "thinking" = "text") {
+      if (block?.type !== type) {
+        finishBlock();
+        block = type === "text" ? { type, text: "" } : { type, thinking: "" };
+        const contentIndex = output.content.push(block) - 1;
+        events.push({ type: type === "text" ? "text_start" : "thinking_start", contentIndex, partial: output });
+        working?.(type === "text" ? "Responding…" : "Thinking…");
+      }
+      const contentIndex = output.content.length - 1;
+      if (block.type === "text") {
+        block.text += delta;
+        responseLength += delta.length;
+        hasText ||= !!delta.trim();
+        events.push({ type: "text_delta", contentIndex, delta, partial: output });
+      } else {
+        block.thinking += delta;
+        events.push({ type: "thinking_delta", contentIndex, delta, partial: output });
+      }
     }
 
     async function receive(event: AgyEvent) {
@@ -86,12 +113,26 @@ export default async function agy(pi: ExtensionAPI) {
         started = true;
       }
       await options.onProviderStreamEvent?.(event, model);
+      if (event.context) {
+        const { used, size } = event.context;
+        contextUsed = Math.max(1, used);
+        if (size && Number.isSafeInteger(size) && size > 0) {
+          model.contextWindow = size;
+          const listed = models.find(m => m.id === model.id);
+          if (listed) listed.contextWindow = size;
+        }
+      }
+      if (event.progress) {
+        finishBlock();
+        working?.(event.progress.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, " ").slice(0, 160));
+      }
       const step = event.step_update;
+      if (step?.step_type === "thinking" && step.text_delta) append(step.text_delta, "thinking");
       if (step?.step_type === "agent_response" && step.text_delta) append(step.text_delta);
       const result = event.result;
-      if (result?.response && !block.text) append(result.response);
+      if (result?.response && !hasText) append(result.response);
       // Headless agy can complete the turn without text after denying a tool.
-      if (!block.text.trim() && result?.status === "SUCCESS" && !result.finished_reason && result.denied_actions?.length) {
+      if (!hasText && result?.status === "SUCCESS" && !result.finished_reason && result.denied_actions?.length) {
         const tools = [...new Set(result.denied_actions.map(denial => denial.display_name || denial.action))];
         append(`Antigravity denied a tool request (${tools.join(", ")}). The background CLI can't ask for approval. Run \`agy\` interactively to review the request, or perform the action yourself.`);
       }
@@ -107,7 +148,12 @@ export default async function agy(pi: ExtensionAPI) {
         if (step.usage.thinking_tokens !== undefined) {
           u.reasoning = (u.reasoning ?? 0) + step.usage.thinking_tokens;
         }
-        u.totalTokens = u.input + u.output + u.cacheRead + u.cacheWrite;
+        // Headless steps are individual calls; only the last call occupies context.
+        // ACP instead reports aggregate usage for the whole agent turn.
+        if (step.step_type === "agent_response") {
+          u.totalTokens = (step.usage.input_tokens ?? 0) + (step.usage.output_tokens ?? 0) +
+            (step.usage.cache_read_tokens ?? 0) + (step.usage.cache_write_tokens ?? 0);
+        }
         calculateCost(model, u);
       }
     }
@@ -134,6 +180,10 @@ export default async function agy(pi: ExtensionAPI) {
       const cliId = model.thinkingLevelMap?.[level] ?? model.id;
       if (model.reasoning) output.providerThinkingLevel = level;
       const ui = scope && session?.mode === "tui" && session.hasUI ? session.ui : undefined;
+      if (ui) {
+        working = message => ui.setWorkingMessage?.(message);
+        working("Waiting for Antigravity…");
+      }
       const mode = scope && acceptsEdits() ? "accept-edits" : "plan";
       const request: Request = {
         approve: ui ? async (details, signal) => {
@@ -159,6 +209,10 @@ export default async function agy(pi: ExtensionAPI) {
       }
       try {
         const id = await client.turn(input, options.signal, receive);
+        // Pi uses totalTokens for compaction. Never substitute aggregate cache
+        // reads here. Reconstruct the public history even on delta-only resumes.
+        output.usage.totalTokens = contextUsed ?? (output.usage.totalTokens ||
+          Math.max(1, Math.ceil(((previous ? buildPrompt(context.messages) : prompt).length + responseLength) / 4)));
         if (scope) output.responseId = checkpoint(scope, id);
       } finally {
         if (!scope) client.close();
@@ -166,7 +220,8 @@ export default async function agy(pi: ExtensionAPI) {
     }
 
     void run().finally(() => {
-      if (output.content.length) events.push({ type: "text_end", contentIndex: 0, content: block.text, partial: output });
+      finishBlock();
+      working?.();
     }).then(() => {
       output.stopReason = "stop";
       events.push({ type: "done", reason: "stop", message: output });
