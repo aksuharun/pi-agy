@@ -56,9 +56,9 @@ This is a **text bridge to the Antigravity agent**, not a raw Gemini API. Antigr
 
 In Pi's interactive terminal, the extension uses `agy acp`. When Antigravity asks for permission, Pi shows the tool arguments. Select **Allow once** to approve that request only. **Deny** (the default) or Esc rejects it. The extension never saves approvals. Antigravity's own rules still apply: the default `accept-edits` mode can change ordinary workspace files without prompting.
 
-Use `/agy-auto-approve` to toggle automatic approvals, or set them explicitly with `/agy-auto-approve on` or `/agy-auto-approve off`. Enable this only in trusted projects: it selects **Allow once** for each eligible tool request, including destructive commands. Changes survive `/reload` in the same session but reset when you switch sessions or restart Pi.
+Use `/agy-auto-approve` to toggle automatic approvals, or set them explicitly with `/agy-auto-approve on` or `/agy-auto-approve off`. This applies to **all projects**, including newly opened repositories: it selects **Allow once** for each eligible tool request, including destructive commands. The setting is saved in `~/.pi/agent/agy-settings.json` (or your custom Pi agent directory). All running sessions read it on each permission request, and it survives restarts.
 
-To start with automatic approval enabled, run `PI_AGY_AUTO_APPROVE=true pi`. The default is off. This setting only applies to interactive `accept-edits` sessions. Requests without tool arguments or an **Allow once** option are still denied.
+Before a preference is saved, the default is off unless you run `PI_AGY_AUTO_APPROVE=true pi`. A saved preference takes precedence. This setting only applies to interactive `accept-edits` sessions. Requests without tool arguments or an **Allow once** option are still denied.
 
 Print and RPC sessions use the headless streaming CLI, which denies requests that require interactive approval. Background requests such as compaction use plan mode. To use plan mode for chats too, start Pi with:
 

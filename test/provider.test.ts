@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -14,7 +14,11 @@ import { buildPrompt, checkpoint, continuation, scopeFor } from "../src/context.
 
 const cwd = mkdtempSync(join(tmpdir(), "pi-agy-"));
 after(() => rmSync(cwd, { recursive: true, force: true }));
-beforeEach(() => rmSync(join(cwd, "requests.jsonl"), { force: true }));
+const settings = join(cwd, "agent", "agy-settings.json");
+beforeEach(() => {
+  rmSync(join(cwd, "requests.jsonl"), { force: true });
+  rmSync(settings, { force: true });
+});
 copyFileSync("test/agy.cjs", join(cwd, "agy"));
 chmodSync(join(cwd, "agy"), 0o755);
 const env = { PATH: `${cwd}:${process.env.PATH}`, PI_CODING_AGENT_DIR: join(cwd, "agent") };
@@ -198,6 +202,27 @@ test("TUI toggles automatic approvals on a warm conversation", async t => {
   const replies = session.messages.filter(m => m.role === "assistant");
   assert.deepEqual(replies.map(m => m.content), ["Command ran", "Command ran", "Tool request denied.", "Tool request denied."]
     .map(text => [{ type: "text", text }]));
+});
+
+test("global preference is shared across sessions and live changes fail closed", async t => {
+  let dialogs = 0;
+  const ui = {
+    setStatus() {}, notify() {},
+    async select() { dialogs++; return "Deny"; },
+  };
+  const first = await startSession(t, ui);
+  await first.prompt("/agy-auto-approve on");
+  assert.deepEqual(JSON.parse(readFileSync(settings, "utf8")), { autoApprove: true });
+  const second = await startSession(t, ui);
+  await second.prompt("automatic");
+  assert.equal(dialogs, 0);
+  await first.prompt("/agy-auto-approve off");
+  await second.prompt("manual");
+  assert.equal(dialogs, 1);
+  process.env.PI_AGY_AUTO_APPROVE = "true";
+  writeFileSync(settings, "{bad");
+  await second.prompt("invalid");
+  assert.equal(dialogs, 2);
 });
 
 test("same-session reload preserves both explicit approval settings", async t => {

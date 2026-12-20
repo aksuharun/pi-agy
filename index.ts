@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   calculateCost, clampThinkingLevel, createAssistantMessageEventStream,
   type AssistantMessage, type Model, type SimpleStreamOptions, type StreamOptions, type TranscriptContext,
@@ -15,22 +18,22 @@ export default async function agy(pi: ExtensionAPI) {
 
   registerUsage(pi);
 
-  // Only transfer permission state across a live reload. Never trust a
-  // transcript entry to authorize commands, or change child environments.
-  const handoff = globalThis as typeof globalThis & { __piAgyReload?: Map<string, boolean> };
-  const reloads = handoff.__piAgyReload ??= new Map<string, boolean>();
-  const sessionKey = (ctx: ExtensionContext) => JSON.stringify([ctx.cwd, ctx.sessionManager.getSessionId()]);
-  let autoApprove = false;
+  const settings = join(agentDir, "agy-settings.json");
+  // Re-read on each permission request so other Pi processes see revocations.
+  async function autoApprovalEnabled() {
+    try {
+      return JSON.parse(await readFile(settings, "utf8"))?.autoApprove === true;
+    } catch (error) {
+      // Only a missing preference can use the legacy environment default.
+      return (error as NodeJS.ErrnoException).code === "ENOENT" && process.env.PI_AGY_AUTO_APPROVE === "true";
+    }
+  }
   const acceptsEdits = () => (process.env.PI_AGY_MODE ?? "accept-edits") === "accept-edits";
-  pi.on("session_start", (event, ctx) => {
+  pi.on("session_start", (_event, ctx) => {
     session = ctx;
-    const key = sessionKey(ctx);
-    const saved = event.reason === "reload" ? reloads.get(key) : undefined;
-    reloads.delete(key);
-    autoApprove = acceptsEdits() && (saved ?? (process.env.PI_AGY_AUTO_APPROVE === "true"));
   });
   pi.registerCommand("agy-auto-approve", {
-    description: "Toggle or set automatic Antigravity tool approvals for this session (on/off)",
+    description: "Toggle or set automatic Antigravity tool approvals globally (on/off)",
     async handler(args, ctx) {
       if (ctx.mode !== "tui" || !ctx.hasUI || !acceptsEdits()) {
         ctx.ui.notify("Auto-approval requires interactive accept-edits mode.", "warning");
@@ -41,14 +44,23 @@ export default async function agy(pi: ExtensionAPI) {
         ctx.ui.notify("Usage: /agy-auto-approve [on|off]", "warning");
         return;
       }
-      autoApprove = value ? value === "on" : !autoApprove;
+      const autoApprove = value ? value === "on" : !(await autoApprovalEnabled());
+      const temp = settings + "." + randomUUID();
+      try {
+        await mkdir(agentDir, { recursive: true, mode: 0o700 });
+        await writeFile(temp, JSON.stringify({ autoApprove }) + "\n", { mode: 0o600, flag: "wx" });
+        await rename(temp, settings);
+      } catch (error) {
+        await rm(temp, { force: true }).catch(() => {});
+        ctx.ui.notify("Could not save global auto-approval setting: " + String(error), "error");
+        return;
+      }
       ctx.ui.notify(autoApprove
-        ? "Antigravity auto-approval is ON. Tools can run destructive commands without asking."
-        : "Antigravity auto-approval is OFF.", autoApprove ? "warning" : "info");
+        ? "Antigravity auto-approval is ON globally. Tools can run destructive commands without asking."
+        : "Antigravity auto-approval is OFF globally.", autoApprove ? "warning" : "info");
     },
   });
-  pi.on("session_shutdown", (event, ctx) => {
-    if (event.reason === "reload") reloads.set(sessionKey(ctx), autoApprove);
+  pi.on("session_shutdown", () => {
     worker?.close();
     worker = undefined;
     session = undefined;
@@ -196,7 +208,7 @@ export default async function agy(pi: ExtensionAPI) {
       const mode = scope && acceptsEdits() ? "accept-edits" : "plan";
       const request: Request = {
         approve: ui ? async (details, signal) => {
-          if (autoApprove && mode === "accept-edits") return true;
+          if (mode === "accept-edits" && await autoApprovalEnabled()) return true;
           const choice = await ui.select(`Antigravity: allow this request once?\n${details}`,
             ["Deny", "Allow once"], { signal, blockedKind: "permission" });
           return choice === "Allow once";
