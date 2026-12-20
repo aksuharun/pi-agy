@@ -56,7 +56,7 @@ This is a **text bridge to the Antigravity agent**, not a raw Gemini API. Antigr
 
 In Pi's interactive terminal, the extension uses `agy acp`. When Antigravity asks for permission, Pi shows the tool arguments. Select **Allow once** to approve that request only. **Deny** (the default) or Esc rejects it. The extension never saves approvals. Antigravity's own rules still apply: the default `accept-edits` mode can change ordinary workspace files without prompting.
 
-Use `/agy-auto-approve` to toggle automatic approvals, or set them explicitly with `/agy-auto-approve on` or `/agy-auto-approve off`. Enable this only in trusted projects: it selects **Allow once** for each eligible tool request, including destructive commands. Changes last until you switch sessions or reload the extension.
+Use `/agy-auto-approve` to toggle automatic approvals, or set them explicitly with `/agy-auto-approve on` or `/agy-auto-approve off`. Enable this only in trusted projects: it selects **Allow once** for each eligible tool request, including destructive commands. Changes survive `/reload` in the same session but reset when you switch sessions or restart Pi.
 
 To start with automatic approval enabled, run `PI_AGY_AUTO_APPROVE=true pi`. The default is off. This setting only applies to interactive `accept-edits` sessions. Requests without tool arguments or an **Allow once** option are still denied.
 

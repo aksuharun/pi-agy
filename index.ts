@@ -15,11 +15,19 @@ export default async function agy(pi: ExtensionAPI) {
 
   registerUsage(pi);
 
+  // Only transfer permission state across a live reload. Never trust a
+  // transcript entry to authorize commands, or change child environments.
+  const handoff = globalThis as typeof globalThis & { __piAgyReload?: Map<string, boolean> };
+  const reloads = handoff.__piAgyReload ??= new Map<string, boolean>();
+  const sessionKey = (ctx: ExtensionContext) => JSON.stringify([ctx.cwd, ctx.sessionManager.getSessionId()]);
   let autoApprove = false;
   const acceptsEdits = () => (process.env.PI_AGY_MODE ?? "accept-edits") === "accept-edits";
-  pi.on("session_start", (_event, ctx) => {
+  pi.on("session_start", (event, ctx) => {
     session = ctx;
-    autoApprove = process.env.PI_AGY_AUTO_APPROVE === "true" && acceptsEdits();
+    const key = sessionKey(ctx);
+    const saved = event.reason === "reload" ? reloads.get(key) : undefined;
+    reloads.delete(key);
+    autoApprove = acceptsEdits() && (saved ?? (process.env.PI_AGY_AUTO_APPROVE === "true"));
   });
   pi.registerCommand("agy-auto-approve", {
     description: "Toggle or set automatic Antigravity tool approvals for this session (on/off)",
@@ -39,7 +47,8 @@ export default async function agy(pi: ExtensionAPI) {
         : "Antigravity auto-approval is OFF.", autoApprove ? "warning" : "info");
     },
   });
-  pi.on("session_shutdown", () => {
+  pi.on("session_shutdown", (event, ctx) => {
+    if (event.reason === "reload") reloads.set(sessionKey(ctx), autoApprove);
     worker?.close();
     worker = undefined;
     session = undefined;

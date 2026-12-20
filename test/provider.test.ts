@@ -200,6 +200,24 @@ test("TUI toggles automatic approvals on a warm conversation", async t => {
     .map(text => [{ type: "text", text }]));
 });
 
+test("same-session reload preserves both explicit approval settings", async t => {
+  let dialogs = 0;
+  const session = await startSession(t, {
+    setStatus() {}, notify() {},
+    async select() { dialogs++; return "Deny"; },
+  });
+  await session.prompt("/agy-auto-approve on");
+  await session.reload();
+  await session.prompt("automatic");
+  assert.equal(dialogs, 0);
+  assert.equal(session.messages.at(-1)?.role, "assistant");
+  await session.prompt("/agy-auto-approve off");
+  process.env.PI_AGY_AUTO_APPROVE = "true";
+  await session.reload();
+  await session.prompt("manual");
+  assert.equal(dialogs, 1);
+});
+
 test("Pi shows approval denials instead of ending with a blank reply", async () => {
   const [denied, next] = await runPi([
     { type: "prompt", message: "denied" },
