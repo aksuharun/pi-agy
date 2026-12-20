@@ -15,7 +15,30 @@ export default async function agy(pi: ExtensionAPI) {
 
   registerUsage(pi);
 
-  pi.on("session_start", (_event, ctx) => { session = ctx; });
+  let autoApprove = false;
+  const acceptsEdits = () => (process.env.PI_AGY_MODE ?? "accept-edits") === "accept-edits";
+  pi.on("session_start", (_event, ctx) => {
+    session = ctx;
+    autoApprove = process.env.PI_AGY_AUTO_APPROVE === "true" && acceptsEdits();
+  });
+  pi.registerCommand("agy-auto-approve", {
+    description: "Show or set automatic Antigravity tool approvals for this session (on/off)",
+    async handler(args, ctx) {
+      if (ctx.mode !== "tui" || !ctx.hasUI || !acceptsEdits()) {
+        ctx.ui.notify("Auto-approval requires interactive accept-edits mode.", "warning");
+        return;
+      }
+      const value = args.trim();
+      if (value && value !== "on" && value !== "off") {
+        ctx.ui.notify("Usage: /agy-auto-approve [on|off]", "warning");
+        return;
+      }
+      if (value) autoApprove = value === "on";
+      ctx.ui.notify(autoApprove
+        ? "Antigravity auto-approval is ON. Tools can run destructive commands without asking."
+        : "Antigravity auto-approval is OFF.", autoApprove ? "warning" : "info");
+    },
+  });
   pi.on("session_shutdown", () => {
     worker?.close();
     worker = undefined;
@@ -111,14 +134,16 @@ export default async function agy(pi: ExtensionAPI) {
       const cliId = model.thinkingLevelMap?.[level] ?? model.id;
       if (model.reasoning) output.providerThinkingLevel = level;
       const ui = scope && session?.mode === "tui" && session.hasUI ? session.ui : undefined;
+      const mode = scope && acceptsEdits() ? "accept-edits" : "plan";
       const request: Request = {
         approve: ui ? async (details, signal) => {
+          if (autoApprove && mode === "accept-edits") return true;
           const choice = await ui.select(`Antigravity: allow this request once?\n${details}`,
             ["Deny", "Allow once"], { signal, blockedKind: "permission" });
           return choice === "Allow once";
         } : undefined,
         model: cliId, conversationId: previous?.id,
-        mode: scope && (process.env.PI_AGY_MODE ?? "accept-edits") === "accept-edits" ? "accept-edits" : "plan",
+        mode,
       };
       options.signal?.throwIfAborted();
       let client: Conversation;

@@ -26,6 +26,7 @@ async function startSession(t: TestContext, uiContext?: Partial<ExtensionUIConte
   process.env = { ...original, ...env };
   delete process.env.PI_OFFLINE;
   delete process.env.PI_AGY_MODE;
+  delete process.env.PI_AGY_AUTO_APPROVE;
   t.after(() => { process.env = original; });
 
   const agentDir = env.PI_CODING_AGENT_DIR;
@@ -147,6 +148,23 @@ test("TUI approves only once, denies dismissal and resumes ACP across thinking c
   assert.equal(rows[2].content, "retry");
   assert.equal(rows[2].model, "gemini-test-high");
   assert.equal(rows[2].mode, "accept-edits");
+});
+
+test("TUI toggles automatic approvals on a warm conversation", async t => {
+  let dialogs = 0;
+  const session = await startSession(t, {
+    setStatus() {}, notify() {},
+    async select() { dialogs++; return "Deny"; },
+  });
+  await session.prompt("/agy-auto-approve on");
+  await session.prompt("first");
+  await session.prompt("again");
+  await session.prompt("/agy-auto-approve off");
+  await session.prompt("manual");
+  assert.equal(dialogs, 1);
+  const replies = session.messages.filter(m => m.role === "assistant");
+  assert.deepEqual(replies.map(m => m.content), ["Command ran", "Command ran", "Tool request denied."]
+    .map(text => [{ type: "text", text }]));
 });
 
 test("Pi shows approval denials instead of ending with a blank reply", async () => {
