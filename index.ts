@@ -22,7 +22,7 @@ export default async function agy(pi: ExtensionAPI) {
     autoApprove = process.env.PI_AGY_AUTO_APPROVE === "true" && acceptsEdits();
   });
   pi.registerCommand("agy-auto-approve", {
-    description: "Show or set automatic Antigravity tool approvals for this session (on/off)",
+    description: "Toggle or set automatic Antigravity tool approvals for this session (on/off)",
     async handler(args, ctx) {
       if (ctx.mode !== "tui" || !ctx.hasUI || !acceptsEdits()) {
         ctx.ui.notify("Auto-approval requires interactive accept-edits mode.", "warning");
@@ -33,7 +33,7 @@ export default async function agy(pi: ExtensionAPI) {
         ctx.ui.notify("Usage: /agy-auto-approve [on|off]", "warning");
         return;
       }
-      if (value) autoApprove = value === "on";
+      autoApprove = value ? value === "on" : !autoApprove;
       ctx.ui.notify(autoApprove
         ? "Antigravity auto-approval is ON. Tools can run destructive commands without asking."
         : "Antigravity auto-approval is OFF.", autoApprove ? "warning" : "info");

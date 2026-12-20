@@ -156,14 +156,17 @@ test("TUI toggles automatic approvals on a warm conversation", async t => {
     setStatus() {}, notify() {},
     async select() { dialogs++; return "Deny"; },
   });
-  await session.prompt("/agy-auto-approve on");
+  await session.prompt("/agy-auto-approve");
   await session.prompt("first");
+  await session.prompt("/agy-auto-approve on");
   await session.prompt("again");
+  await session.prompt("/agy-auto-approve");
+  await session.prompt("manual after toggle");
   await session.prompt("/agy-auto-approve off");
   await session.prompt("manual");
-  assert.equal(dialogs, 1);
+  assert.equal(dialogs, 2);
   const replies = session.messages.filter(m => m.role === "assistant");
-  assert.deepEqual(replies.map(m => m.content), ["Command ran", "Command ran", "Tool request denied."]
+  assert.deepEqual(replies.map(m => m.content), ["Command ran", "Command ran", "Tool request denied.", "Tool request denied."]
     .map(text => [{ type: "text", text }]));
 });
 
